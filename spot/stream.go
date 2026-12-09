@@ -7,6 +7,8 @@ with the same patterns as swap/stream.go:
   - one public-conn for the entire spot client (books, bbo-tbt, trades);
   - one private-conn (orders, account);
   - reconnect/relogin/resubscribe are transparent to the caller;
+  - ReconnectPrivate / ReconnectPublic force a re-dial of a connection (for a
+    caller-side watchdog that sees a stream silent while the socket is alive);
   - local parse errors — log+drop.
 
 OKX CHANNELS FOR SPOT (supported):
@@ -714,4 +716,18 @@ func convertFill(p rawFillPush) types.Fill {
 	f.FillTime, _ = codec.ParseInt64(p.FillTime)
 	f.Ts, _ = codec.ParseInt64(p.Ts)
 	return f
+}
+
+// ReconnectPrivate forces a re-dial of the private WS connection: login and
+// every registered private subscription (orders / account / fills) are
+// restored by the connection supervisor. For a caller-side watchdog that sees
+// the private stream silent while the socket is alive. nil when the private
+// connection was never established.
+func (s *StreamClient) ReconnectPrivate(reason string) error {
+	return s.c.privateConn().Reconnect(reason)
+}
+
+// ReconnectPublic — the same for the public WS connection.
+func (s *StreamClient) ReconnectPublic(reason string) error {
+	return s.c.publicConn().Reconnect(reason)
 }

@@ -6,6 +6,7 @@ Domain sub-client for SWAP account/position operations. Implements:
   - GetBalance                       : GET /api/v5/account/balance[?ccy=...]
   - GetPosition / GetSymbolPosition  : GET /api/v5/account/positions?instType=SWAP&instId=...
   - GetOpenOrders                    : GET /api/v5/trade/orders-pending?instType=SWAP&instId=...
+                                       (all pages: limit=100, after=<last ordId>)
   - ClosePosition                    : POST /api/v5/trade/close-position (market close)
   - SetLeverage                      : POST /api/v5/account/set-leverage
   - SetPositionMode                  : POST /api/v5/account/set-position-mode
@@ -24,6 +25,7 @@ package swap
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 
 	okx "github.com/tonymontanov/go-okx/v2"
@@ -249,20 +251,104 @@ type rawOpenOrderEntry struct {
 	UTime     string `json:"uTime"`
 }
 
+// openOrdersPageLimit — page size of GET /api/v5/trade/orders-pending: the
+// documented maximum of the `limit` parameter ("The maximum is 100; The
+// default is 100").
+const openOrdersPageLimit int = 100
+
+// openOrdersMaxPages — upper bound on the pages one GetOpenOrders call walks.
+// The venue keeps at most 500 pending orders per instrument (OKX docs,
+// "General Info"), i.e. 5 full pages and one short; the bound only stops a
+// listing that would otherwise run away (a cursor that keeps returning full
+// pages) and turns it into an error instead of a truncated list.
+const openOrdersMaxPages int = 50
+
 /*
-GetOpenOrders returns all active orders for an instrument. OKX returns up to
-100 per call; the SDK does NOT paginate — in a real HFT scenario 100 open
-orders on one instrument is already a lot; if more is needed, iteration by
-beforeID can be added later.
+GetOpenOrders returns ALL active orders for an instrument. The endpoint
+returns at most openOrdersPageLimit rows per request, so the listing walks
+pages: `limit=100`, then `after=<ordId of the last row of the previous page>`
+("records earlier than the requested ordId", OKX docs) until a page shorter
+than the limit. A row seen on an earlier page is not returned twice.
+
+ERRORS:
+  - any page fails → the error of that page, no partial list (a caller that
+    cancels "everything" must not act on a truncated snapshot);
+  - a full page whose last row has no ordId, or whose cursor does not move →
+    ErrorKindUnknown;
+  - more than openOrdersMaxPages pages → ErrorKindUnknown;
+  - ctx done between pages → ErrorKindNetwork wrapping ctx.Err().
+
+Every row carries the rate-limit headers of the page it came from.
 */
 func (a *AccountClient) GetOpenOrders(ctx context.Context, instID string) ([]types.OrderInfo, error) {
 	if instID == "" {
 		return nil, okx.NewError(okx.ErrorKindInvalidRequest, "", "account.GetOpenOrders: InstID is empty", nil)
 	}
 
+	var out []types.OrderInfo
+	var seen map[string]struct{}
+	var after string
+	var page int
+	for page = 0; page < openOrdersMaxPages; page++ {
+		if page > 0 {
+			var ctxErr error = ctx.Err()
+			if ctxErr != nil {
+				return nil, okx.NewError(okx.ErrorKindNetwork, "", "account.GetOpenOrders: context done between pages", ctxErr)
+			}
+		}
+
+		var raws []rawOpenOrderEntry
+		var rateLimits map[string]string
+		var err error
+		raws, rateLimits, err = a.getOpenOrdersPage(ctx, instID, after)
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = make([]types.OrderInfo, 0, len(raws))
+		}
+
+		var i int
+		for i = 0; i < len(raws); i++ {
+			var r rawOpenOrderEntry = raws[i]
+			if r.OrdID != "" {
+				if seen == nil {
+					seen = make(map[string]struct{}, len(raws))
+				}
+				var dup bool
+				_, dup = seen[r.OrdID]
+				if dup {
+					continue
+				}
+				seen[r.OrdID] = struct{}{}
+			}
+			out = append(out, openOrderInfo(r, rateLimits))
+		}
+
+		if len(raws) < openOrdersPageLimit {
+			return out, nil
+		}
+		var next string = raws[len(raws)-1].OrdID
+		if next == "" || next == after {
+			return nil, okx.NewError(okx.ErrorKindUnknown, "",
+				"account.GetOpenOrders: pagination cursor does not advance (last ordId "+strconv.Quote(next)+")", nil)
+		}
+		after = next
+	}
+	return nil, okx.NewError(okx.ErrorKindUnknown, "",
+		"account.GetOpenOrders: more than "+strconv.Itoa(openOrdersMaxPages)+" pages of open orders", nil)
+}
+
+// getOpenOrdersPage — one request of the GetOpenOrders listing. after == ""
+// asks for the newest page.
+func (a *AccountClient) getOpenOrdersPage(ctx context.Context, instID string, after string) ([]rawOpenOrderEntry, map[string]string, error) {
 	var q url.Values = url.Values{}
 	q.Set("instType", string(types.InstTypeSWAP))
 	q.Set("instId", instID)
+	q.Set("limit", strconv.Itoa(openOrdersPageLimit))
+	if after != "" {
+		q.Set("after", after)
+	}
 
 	var resp rest.Response
 	var rateLimits map[string]string
@@ -278,39 +364,37 @@ func (a *AccountClient) GetOpenOrders(ctx context.Context, instID string) ([]typ
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var raws []rawOpenOrderEntry
 	if err = resp.UnmarshalData(&raws); err != nil {
-		return nil, okx.NewError(okx.ErrorKindUnknown, "", "account.GetOpenOrders: parse", err)
+		return nil, nil, okx.NewError(okx.ErrorKindUnknown, "", "account.GetOpenOrders: parse", err)
 	}
+	return raws, rateLimits, nil
+}
 
-	var out []types.OrderInfo = make([]types.OrderInfo, 0, len(raws))
-	var i int
-	for i = 0; i < len(raws); i++ {
-		var r rawOpenOrderEntry = raws[i]
-		var info types.OrderInfo = types.OrderInfo{
-			OrderID:       r.OrdID,
-			ClientOrderID: r.ClOrdID,
-			InstID:        r.InstID,
-			Side:          types.SideType(r.Side),
-			OrderType:     types.OrderType(r.OrdType),
-			State:         types.ParseOrderState(r.State),
-			RateLimits:    rateLimits,
-		}
-		info.Price, _ = codec.ParseDecimal(r.Px)
-		info.Size, _ = codec.ParseDecimal(r.Sz)
-		if r.AccFillSz != "" {
-			info.FilledSize, _ = codec.ParseDecimal(r.AccFillSz)
-		} else {
-			info.FilledSize, _ = codec.ParseDecimal(r.FillSz)
-		}
-		info.CreatedAtMs, _ = codec.ParseInt64(r.CTime)
-		info.UpdatedAtMs, _ = codec.ParseInt64(r.UTime)
-		out = append(out, info)
+// openOrderInfo maps one orders-pending row into the domain struct.
+func openOrderInfo(r rawOpenOrderEntry, rateLimits map[string]string) types.OrderInfo {
+	var info types.OrderInfo = types.OrderInfo{
+		OrderID:       r.OrdID,
+		ClientOrderID: r.ClOrdID,
+		InstID:        r.InstID,
+		Side:          types.SideType(r.Side),
+		OrderType:     types.OrderType(r.OrdType),
+		State:         types.ParseOrderState(r.State),
+		RateLimits:    rateLimits,
 	}
-	return out, nil
+	info.Price, _ = codec.ParseDecimal(r.Px)
+	info.Size, _ = codec.ParseDecimal(r.Sz)
+	if r.AccFillSz != "" {
+		info.FilledSize, _ = codec.ParseDecimal(r.AccFillSz)
+	} else {
+		info.FilledSize, _ = codec.ParseDecimal(r.FillSz)
+	}
+	info.CreatedAtMs, _ = codec.ParseInt64(r.CTime)
+	info.UpdatedAtMs, _ = codec.ParseInt64(r.UTime)
+	return info
 }
 
 /*

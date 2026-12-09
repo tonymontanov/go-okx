@@ -9,12 +9,14 @@ Domain sub-client for SWAP profile trading. Implements:
   - CreateBatchOrders  : POST /api/v5/trade/batch-orders        (up to 20 per call)
   - ModifyBatchOrders  : POST /api/v5/trade/amend-batch-orders  (up to 20)
   - CancelBatchOrders  : POST /api/v5/trade/cancel-batch-orders (up to 20)
-  - CancelAllOrders    : batch cancel via cancel-batch-orders on the open-orders list
+  - CancelAllOrders    : rounds of "open-orders snapshot → cancel-batch-orders"
+                         until the snapshot is empty (at most cancelAllMaxRounds)
   - CancelForgottenOrders: cancel orders older than a TTL.
 
 OKX SPECIFICS:
   - OKX has no "global CancelAll" by instrument in the Binance style — we
-    emulate it via GetOpenOrders + CancelBatchOrders.
+    emulate it via GetOpenOrders + CancelBatchOrders, repeated until the
+    open-orders snapshot is empty.
   - Batch size — 20 (see OKX docs §Trade API). Input is split into chunks.
   - tdMode is derived from CreateOrderRequest:
       • TdMode explicitly set → used as-is;
@@ -25,9 +27,10 @@ OKX SPECIFICS:
   - clOrdId length is validated at request-build time (1..32 chars [A-Za-z0-9_]).
 
 INTERNAL STATE:
-  - clOrdToOrdID/ordIDToClOrd: ID mappings. Equivalent to the Binance connector
-    but without the anti-patterns from core: mapping removal is synchronous
-    with cancel/filled.
+  - clOrdToOrd/ordToClOrd/createdAtMs: ID mappings. A mapping is added by a
+    successful create and removed by a successful cancel (single or batch)
+    and by SyncOrderMappings; a fill or a venue-side cancel does not remove it
+    (the trading client does not watch the order stream).
 
 DEPENDENCIES:
   - internal/rest: transport.
@@ -878,37 +881,73 @@ func (t *TradingClient) cancelBatchChunk(ctx context.Context, chunk []types.Canc
 	return nil
 }
 
+// cancelAllMaxRounds — how many "snapshot → batch cancel" rounds
+// CancelAllOrders runs before it gives up on an instrument that still lists
+// open orders (an order placed while a round ran, a row the venue refused to
+// cancel).
+const cancelAllMaxRounds int = 5
+
 /*
 CancelAllOrders cancels ALL active orders for an instrument. OKX has no
-"cancel-all-by-instrument" endpoint, so it is implemented via:
-  GetOpenOrders → CancelBatchOrders(chunks).
+"cancel-all-by-instrument" endpoint, so it is emulated in rounds:
 
-Returns nil if there were no orders.
+	GetOpenOrders (every page) → CancelBatchOrders (chunks of 20) → again
+
+until a snapshot comes back empty; nil means the last snapshot listed no
+order. The batch error of a round is not final: an order the venue refused to
+cancel, or one placed while the round ran, is tried again by the next round.
+
+ERRORS:
+  - a snapshot fails → that error (joined with the cancel error of the
+    previous round, if any);
+  - orders are still listed after cancelAllMaxRounds rounds →
+    errors.Join(<ErrorKindUnknown "N orders still open after R rounds">,
+    <cancel error of the last round>). The first element is never a row
+    error, so a caller that inspects the rows of the joined error cannot
+    read "still open" as "every row is already gone".
 */
 func (t *TradingClient) CancelAllOrders(ctx context.Context, instID string) error {
 	if instID == "" {
 		return okx.NewError(okx.ErrorKindInvalidRequest, "", "trading.CancelAllOrders: InstID is empty", nil)
 	}
 
-	var open []types.OrderInfo
-	var err error
-	open, err = t.c.Account().GetOpenOrders(ctx, instID)
-	if err != nil {
-		return err
-	}
-	if len(open) == 0 {
-		return nil
-	}
+	var lastErr error
+	var round int
+	for round = 0; ; round++ {
+		var open []types.OrderInfo
+		var err error
+		open, err = t.c.Account().GetOpenOrders(ctx, instID)
+		if err != nil {
+			return joinCancelAllError(err, lastErr)
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		if round == cancelAllMaxRounds {
+			var stillOpen error = okx.NewError(okx.ErrorKindUnknown, "",
+				fmt.Sprintf("trading.CancelAllOrders: %d orders still open after %d rounds", len(open), cancelAllMaxRounds), nil)
+			return joinCancelAllError(stillOpen, lastErr)
+		}
 
-	var reqs []types.CancelOrderRequest = make([]types.CancelOrderRequest, 0, len(open))
-	var i int
-	for i = 0; i < len(open); i++ {
-		reqs = append(reqs, types.CancelOrderRequest{
-			InstID:  instID,
-			OrderID: open[i].OrderID,
-		})
+		var reqs []types.CancelOrderRequest = make([]types.CancelOrderRequest, 0, len(open))
+		var i int
+		for i = 0; i < len(open); i++ {
+			reqs = append(reqs, types.CancelOrderRequest{
+				InstID:  instID,
+				OrderID: open[i].OrderID,
+			})
+		}
+		lastErr = t.CancelBatchOrders(ctx, reqs)
 	}
-	return t.CancelBatchOrders(ctx, reqs)
+}
+
+// joinCancelAllError keeps the CancelAllOrders error first and adds the
+// cancel error of the previous round, if there was one.
+func joinCancelAllError(first error, previous error) error {
+	if previous == nil {
+		return first
+	}
+	return errors.Join(first, previous)
 }
 
 /*

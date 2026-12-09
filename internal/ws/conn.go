@@ -33,6 +33,8 @@ ERROR STRATEGY:
     counted in metrics ws_login_failed_total / ws_subscribe_failed_total.
     The reconnect cycle continues (we do not "kill" Conn on the first login
     error to avoid the "server blinked — client died forever" scenario).
+  - Service notices (event=notice: upgrade / port retirement) — logged at
+    warn; the connection is left as is.
 */
 
 package ws
@@ -189,8 +191,8 @@ func NewConn(cfg Config, signer *auth.Signer, log okxlog.Logger, mf okxmet.Count
 // of the client, so the lifetime of the socket cannot belong to whichever caller
 // happened to be first. Up to v2.8.0 it did — the supervisor ran on the first
 // caller's ctx and exited silently when that ctx was cancelled, while later
-// Subscribe calls kept queueing "until connect" with no error: on 2026-10-22 the
-// trading core cancelled its WatchPosition attempt to resubscribe and lost both
+// Subscribe calls kept queueing "until connect" with no error: on 2026-10-22 a
+// caller cancelled the ctx of its own resubscribe attempt and lost both
 // positions and orders pushes for 33 hours without a single log line.
 // To stop the connection call Close(); to force a re-dial call Reconnect.
 func (c *Conn) Start(ctx context.Context) {
@@ -790,7 +792,7 @@ func (c *Conn) dispatchOpReply(env incomingEnvelope) {
 	}
 }
 
-// handleEvent logs subscribe/unsubscribe/error events.
+// handleEvent logs subscribe/unsubscribe/error/notice events.
 func (c *Conn) handleEvent(env pushEnvelope) {
 	switch env.Event {
 	case "subscribe":
@@ -805,6 +807,16 @@ func (c *Conn) handleEvent(env pushEnvelope) {
 		)
 	case "error":
 		c.logger.Warn("ws: server error",
+			okxlog.Str("code", env.Code),
+			okxlog.Str("msg", env.Msg),
+		)
+	case "notice":
+		// Service notice (OKX docs, "Notification"): an upgrade that will close
+		// the connection (code 64008, sent 60 s ahead) or a port retirement
+		// (code 64010, the connection stays open). Logged only: when the venue
+		// does close the socket, the supervisor reconnects as after any drop.
+		c.logger.Warn("ws: server notice",
+			okxlog.Str("url", c.cfg.URL),
 			okxlog.Str("code", env.Code),
 			okxlog.Str("msg", env.Msg),
 		)

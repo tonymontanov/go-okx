@@ -16,7 +16,8 @@ INVARIANTS:
   - clOrdId [A-Za-z0-9]{1,32} (same as SWAP — same OKX restriction).
   - Batch size — 20 (same as SWAP).
   - OKX has no global cancel-all-by-instrument; emulated via
-    GetOpenOrders + CancelBatchOrders.
+    GetOpenOrders + CancelBatchOrders, repeated until the open-orders
+    snapshot is empty (at most cancelAllMaxRounds rounds).
 
 INTERNAL STATE:
   - clOrdToOrd/ordToClOrd: same ID mappings as in SWAP.
@@ -826,34 +827,73 @@ func (t *TradingClient) cancelBatchChunk(ctx context.Context, chunk []types.Canc
 	return nil
 }
 
+// cancelAllMaxRounds — how many "snapshot → batch cancel" rounds
+// CancelAllOrders runs before it gives up on an instrument that still lists
+// open orders (an order placed while a round ran, a row the venue refused to
+// cancel).
+const cancelAllMaxRounds int = 5
+
 /*
-CancelAllOrders cancels ALL active orders for an instrument via
-GetOpenOrders → CancelBatchOrders. Mirrors the SWAP implementation.
+CancelAllOrders cancels ALL active orders for an instrument. OKX has no
+"cancel-all-by-instrument" endpoint, so it is emulated in rounds:
+
+	GetOpenOrders (every page) → CancelBatchOrders (chunks of 20) → again
+
+until a snapshot comes back empty; nil means the last snapshot listed no
+order. The batch error of a round is not final: an order the venue refused to
+cancel, or one placed while the round ran, is tried again by the next round.
+
+ERRORS:
+  - a snapshot fails → that error (joined with the cancel error of the
+    previous round, if any);
+  - orders are still listed after cancelAllMaxRounds rounds →
+    errors.Join(<ErrorKindUnknown "N orders still open after R rounds">,
+    <cancel error of the last round>). The first element is never a row
+    error, so a caller that inspects the rows of the joined error cannot
+    read "still open" as "every row is already gone".
 */
 func (t *TradingClient) CancelAllOrders(ctx context.Context, instID string) error {
 	if instID == "" {
 		return okx.NewError(okx.ErrorKindInvalidRequest, "", "trading.CancelAllOrders: InstID is empty", nil)
 	}
 
-	var open []types.OrderInfo
-	var err error
-	open, err = t.c.Account().GetOpenOrders(ctx, instID)
-	if err != nil {
-		return err
-	}
-	if len(open) == 0 {
-		return nil
-	}
+	var lastErr error
+	var round int
+	for round = 0; ; round++ {
+		var open []types.OrderInfo
+		var err error
+		open, err = t.c.Account().GetOpenOrders(ctx, instID)
+		if err != nil {
+			return joinCancelAllError(err, lastErr)
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		if round == cancelAllMaxRounds {
+			var stillOpen error = okx.NewError(okx.ErrorKindUnknown, "",
+				fmt.Sprintf("trading.CancelAllOrders: %d orders still open after %d rounds", len(open), cancelAllMaxRounds), nil)
+			return joinCancelAllError(stillOpen, lastErr)
+		}
 
-	var reqs []types.CancelOrderRequest = make([]types.CancelOrderRequest, 0, len(open))
-	var i int
-	for i = 0; i < len(open); i++ {
-		reqs = append(reqs, types.CancelOrderRequest{
-			InstID:  instID,
-			OrderID: open[i].OrderID,
-		})
+		var reqs []types.CancelOrderRequest = make([]types.CancelOrderRequest, 0, len(open))
+		var i int
+		for i = 0; i < len(open); i++ {
+			reqs = append(reqs, types.CancelOrderRequest{
+				InstID:  instID,
+				OrderID: open[i].OrderID,
+			})
+		}
+		lastErr = t.CancelBatchOrders(ctx, reqs)
 	}
-	return t.CancelBatchOrders(ctx, reqs)
+}
+
+// joinCancelAllError keeps the CancelAllOrders error first and adds the
+// cancel error of the previous round, if there was one.
+func joinCancelAllError(first error, previous error) error {
+	if previous == nil {
+		return first
+	}
+	return errors.Join(first, previous)
 }
 
 /*

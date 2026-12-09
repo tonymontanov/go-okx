@@ -19,9 +19,13 @@ MAIN TYPES:
 ENDPOINTS:
 Production OKX hosts are used by default:
   - REST: https://www.okx.com
-  - WS public:   wss://ws.okx.com:8443/ws/v5/public
-  - WS private:  wss://ws.okx.com:8443/ws/v5/private
-  - WS business: wss://ws.okx.com:8443/ws/v5/business
+  - WS public:   wss://ws.okx.com/ws/v5/public
+  - WS private:  wss://ws.okx.com/ws/v5/private
+  - WS business: wss://ws.okx.com/ws/v5/business
+WebSocket URLs carry no port, i.e. the default 443 — the addresses listed in
+the OKX API docs ("Production Trading Services" / "Demo Trading Services").
+The venue retires port 8443 (notice code 64010: "WebSocket port 8443 will be
+retired soon. Please migrate to port 443.").
 
 DEPENDENCIES:
 Standard library:
@@ -40,21 +44,21 @@ var (
 	DefaultRestBaseURL string = "https://www.okx.com"
 	// DefaultWsPublicURL — production WS endpoint for public channels
 	// (books/tickers/marks/index).
-	DefaultWsPublicURL string = "wss://ws.okx.com:8443/ws/v5/public"
+	DefaultWsPublicURL string = "wss://ws.okx.com/ws/v5/public"
 	// DefaultWsPrivateURL — production WS endpoint for private channels
 	// (orders/positions/account).
-	DefaultWsPrivateURL string = "wss://ws.okx.com:8443/ws/v5/private"
+	DefaultWsPrivateURL string = "wss://ws.okx.com/ws/v5/private"
 	// DefaultWsBusinessURL — production WS endpoint for business channels
 	// (algo-orders, deposit-info, candles). Reserved for future use.
-	DefaultWsBusinessURL string = "wss://ws.okx.com:8443/ws/v5/business"
+	DefaultWsBusinessURL string = "wss://ws.okx.com/ws/v5/business"
 
 	// DemoWsPublicURL — demo (paper-trading) WS endpoint for public channels.
 	// OKX uses a dedicated host wspap.okx.com for demo.
-	DemoWsPublicURL string = "wss://wspap.okx.com:8443/ws/v5/public"
+	DemoWsPublicURL string = "wss://wspap.okx.com/ws/v5/public"
 	// DemoWsPrivateURL — demo WS endpoint for private channels.
-	DemoWsPrivateURL string = "wss://wspap.okx.com:8443/ws/v5/private"
+	DemoWsPrivateURL string = "wss://wspap.okx.com/ws/v5/private"
 	// DemoWsBusinessURL — demo WS endpoint for business channels.
-	DemoWsBusinessURL string = "wss://wspap.okx.com:8443/ws/v5/business"
+	DemoWsBusinessURL string = "wss://wspap.okx.com/ws/v5/business"
 )
 
 // Config — public SDK configuration. Passed to NewClient.

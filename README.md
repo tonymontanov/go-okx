@@ -91,7 +91,7 @@ What happens automatically:
 | Layer | Effect |
 |---|---|
 | REST | The header `x-simulated-trading: 1` is added to every request (URL stays production — only the header differs). |
-| WebSocket | `wss://ws.okx.com:8443/...` is replaced with `wss://wspap.okx.com:8443/...` for public/private/business endpoints. If `cfg.WS.PublicURL` / `PrivateURL` are set explicitly, the SDK leaves them unchanged. |
+| WebSocket | `wss://ws.okx.com/...` is replaced with `wss://wspap.okx.com/...` for public/private/business endpoints (port 443; OKX retires 8443). If `cfg.WS.PublicURL` / `PrivateURL` are set explicitly, the SDK leaves them unchanged. |
 | Keys | Demo and prod keys are **not interchangeable** — they are issued separately on the exchange. |
 
 The API contract between demo and prod on the OKX side is identical — all SDK code works
