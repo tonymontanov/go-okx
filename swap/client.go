@@ -26,6 +26,7 @@ ID CONSTRAINTS:
 package swap
 
 import (
+	"errors"
 	"sync"
 
 	okx "github.com/tonymontanov/go-okx/v2"
@@ -95,21 +96,10 @@ func (c *Client) publicConn() *ws.Conn {
 	return c.publicWs
 }
 
-// Close shuts down the WS connections created so far (public and private):
-// supervisors stop, sockets close, later Subscribe/SendOp return ErrConnClosed.
-// Idempotent. REST needs no shutdown. Since v2.8.1 the connections live until
-// this call — not until the ctx of the first Watch* caller.
+// Close останавливает публичное и приватное соединения. Ленивые конструкторы
+// только создают объекты в памяти; сокет открывается при первом запросе.
 func (c *Client) Close() error {
-	var firstErr error
-	if c.publicWs != nil {
-		firstErr = c.publicWs.Close()
-	}
-	if c.privateWs != nil {
-		if err := c.privateWs.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	return errors.Join(c.publicConn().Close(), c.privateConn().Close())
 }
 
 // privateConn lazily creates and returns the private WS connection.

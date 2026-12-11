@@ -11,8 +11,8 @@ MAIN FUNCTIONS:
   - NewClient(cfg)        : constructor with Config validation and defaults.
   - (Client).Swap()       : returns the SWAP-profile sub-client (instType=SWAP).
                             Created lazily on first access.
-  - (Client).Close()      : gracefully shuts down background operations (WS
-                            streams, connection pools). Non-blocking.
+  - (Client).Close()      : releases idle REST connections. Call Close on the
+                            active domain clients to stop their WebSockets.
 
 MAIN ENTITIES:
   - Client          : root SDK object.
@@ -111,7 +111,7 @@ func (c *Client) Signer() *auth.Signer { return c.signer }
 func (c *Client) REST() *rest.Client { return c.rest }
 
 // Close releases resources (idle HTTP connections). Safe to call multiple times.
-// WS streams terminate on cancellation of their contexts.
+// Close each spot.Client or swap.Client separately to release its WebSockets.
 func (c *Client) Close() error {
 	if c == nil {
 		return nil

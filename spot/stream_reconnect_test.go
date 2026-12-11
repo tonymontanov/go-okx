@@ -28,6 +28,7 @@ import (
 
 // reconnectMockCounters — what the mock WS server saw.
 type reconnectMockCounters struct {
+	closed      atomic.Int64
 	connections atomic.Int64
 	logins      atomic.Int64
 	subscribes  atomic.Int64
@@ -48,6 +49,7 @@ func startReconnectMockWS(t *testing.T) (string, *reconnectMockCounters) {
 			return
 		}
 		defer c.Close()
+		defer counters.closed.Add(1)
 		counters.connections.Add(1)
 		for {
 			var message []byte
@@ -152,5 +154,24 @@ func TestStream_ReconnectPrivate_WithoutConnectionIsNoop(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if n := counters.connections.Load(); n != 0 {
 		t.Fatalf("no dial expected, got %d connections", n)
+	}
+}
+
+// Проверяем закрытие обоих сокетов на стороне локальной биржи.
+func TestCloseStopsPublicAndPrivate(t *testing.T) {
+	var url string
+	var counters *reconnectMockCounters
+	url, counters = startReconnectMockWS(t)
+	var client *Client = newReconnectTestClient(t, url)
+	client.publicConn().Start(context.Background())
+	client.privateConn().Start(context.Background())
+	waitCounter(t, "dial", &counters.connections, 2)
+	waitCounter(t, "login", &counters.logins, 1)
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitCounter(t, "closed", &counters.closed, 2)
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

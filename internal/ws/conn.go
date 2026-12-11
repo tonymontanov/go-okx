@@ -572,6 +572,11 @@ func (c *Conn) connectAndRun(ctx context.Context) error {
 	c.logger.Info("ws: connected", okxlog.Str("url", c.cfg.URL))
 
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		_ = socket.Close()
+		return ErrConnClosed
+	}
 	c.socket = socket
 	var subsCopy []*Subscription = make([]*Subscription, 0, len(c.subs))
 	for _, s := range c.subs {

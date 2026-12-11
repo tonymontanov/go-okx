@@ -4,6 +4,10 @@ High-performance Go SDK for the **OKX** exchange (REST v5 + WebSocket v5), targe
 
 Module path: `github.com/tonymontanov/go-okx/v2`
 
+## v2.11.0
+
+Call `Close()` on each SPOT or SWAP client to stop both WebSocket connections, including an in-flight dial or login. Then close the root client to release idle REST connections.
+
 ## Status
 
 | Module | Status | Coverage |

@@ -29,6 +29,7 @@ USAGE:
 package spot
 
 import (
+	"errors"
 	"sync"
 
 	okx "github.com/tonymontanov/go-okx/v2"
@@ -139,4 +140,10 @@ func init() {
 	okx.RegisterSpotFactory(func(parent *okx.Client) any {
 		return NewClient(parent)
 	})
+}
+
+// Close останавливает публичное и приватное соединения. Ленивые конструкторы
+// только создают объекты в памяти; сокет открывается при первом запросе.
+func (c *Client) Close() error {
+	return errors.Join(c.publicConn().Close(), c.privateConn().Close())
 }

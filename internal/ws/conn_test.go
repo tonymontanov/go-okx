@@ -40,9 +40,9 @@ import (
 // testCounter — simplest counter with atomic increment for test metrics.
 type testCounter struct{ v atomic.Int64 }
 
-func (c *testCounter) Inc()              { c.v.Add(1) }
-func (c *testCounter) Add(d float64)     { c.v.Add(int64(d)) }
-func (c *testCounter) Value() int64      { return c.v.Load() }
+func (c *testCounter) Inc()          { c.v.Add(1) }
+func (c *testCounter) Add(d float64) { c.v.Add(int64(d)) }
+func (c *testCounter) Value() int64  { return c.v.Load() }
 
 // testFactory — test metrics factory, indexes counters by name.
 type testFactory struct {
@@ -123,13 +123,13 @@ func startWsServer(t *testing.T, script serverScript) (string, *httptest.Server)
 			if script.recordReceived != nil {
 				script.recordReceived(string(message))
 			}
-		var s string = string(message)
-		if s == "ping" {
-			_ = c.WriteMessage(websocket.TextMessage, []byte("pong"))
-			continue
-		}
-		// first try as op-request with id (WS Order API):
-		// it has both id and op; subscribe/unsubscribe/login have no id.
+			var s string = string(message)
+			if s == "ping" {
+				_ = c.WriteMessage(websocket.TextMessage, []byte("pong"))
+				continue
+			}
+			// first try as op-request with id (WS Order API):
+			// it has both id and op; subscribe/unsubscribe/login have no id.
 			var idProbe opRequestMessage
 			if err = codec.Unmarshal(message, &idProbe); err == nil && idProbe.ID != "" && idProbe.Op != "" {
 				if script.onOp != nil {
@@ -440,4 +440,66 @@ func TestConn_DroppedMessageCounter(t *testing.T) {
 		t.Fatalf("dropped counter must be incremented for invalid JSON")
 	}
 	_ = c.Close()
+}
+
+type onDialLogger struct {
+	okxlog.Logger
+	connected func()
+}
+
+func (l onDialLogger) Info(msg string, fields ...okxlog.Field) {
+	if msg == "ws: connected" {
+		l.connected()
+	}
+}
+
+// Удерживаем connectAndRun до публикации сокета либо во время приватного login.
+func TestCloseDuringConnectionSetup(t *testing.T) {
+	for _, stage := range []string{"dial", "login"} {
+		t.Run(stage, func(t *testing.T) {
+			var entered chan struct{} = make(chan struct{})
+			var release chan struct{} = make(chan struct{})
+			var once sync.Once
+			var unblock = func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			var url string
+			var srv *httptest.Server
+			url, srv = startWsServer(t, serverScript{onLogin: func(loginArg) string {
+				if stage == "login" {
+					close(entered)
+					<-release
+				}
+				return ""
+			}})
+			defer srv.Close()
+			var log onDialLogger = onDialLogger{Logger: okxlog.Noop(), connected: func() {
+				if stage == "dial" {
+					close(entered)
+					<-release
+				}
+			}}
+			var conn *Conn = NewConn(defaultCfg(url, true), auth.NewSigner("k", "s", "p"), log, nil)
+			var done chan error = make(chan error, 1)
+			go func() { done <- conn.connectAndRun(context.Background()) }()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("не достигнута фаза " + stage)
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if stage == "dial" {
+				unblock()
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("соединение не завершилось ошибкой")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Close не прервал " + stage)
+			}
+		})
+	}
 }
