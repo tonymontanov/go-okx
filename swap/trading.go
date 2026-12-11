@@ -151,6 +151,9 @@ type TradingClient struct {
 }
 
 func newTradingClient(c *Client) *TradingClient {
+	if c != nil && c.config().DisableOrderIDMappings {
+		return &TradingClient{c: c}
+	}
 	return &TradingClient{
 		c:           c,
 		clOrdToOrd:  make(map[string]string, 1024),
@@ -1075,7 +1078,7 @@ func parseInt64Lossy(s string) (int64, error) {
 
 // rememberMapping adds a ClOrdID ↔ OrdID mapping and records the creation time.
 func (t *TradingClient) rememberMapping(clOrdID, ordID string, createdAtMs int64) {
-	if clOrdID == "" || ordID == "" {
+	if t.clOrdToOrd == nil || clOrdID == "" || ordID == "" {
 		return
 	}
 	t.mu.Lock()
@@ -1087,7 +1090,7 @@ func (t *TradingClient) rememberMapping(clOrdID, ordID string, createdAtMs int64
 
 // forgetMappingByClOrdOrOrd removes the mapping by either identifier.
 func (t *TradingClient) forgetMappingByClOrdOrOrd(clOrdID, ordID string) {
-	if clOrdID == "" && ordID == "" {
+	if t.clOrdToOrd == nil || (clOrdID == "" && ordID == "") {
 		return
 	}
 	t.mu.Lock()
@@ -1129,6 +1132,9 @@ func (t *TradingClient) ClientIDByOrderID(ordID string) (string, bool) {
 func (t *TradingClient) SyncOrderMappings(ctx context.Context, instID string) error {
 	if instID == "" {
 		return okx.NewError(okx.ErrorKindInvalidRequest, "", "trading.SyncOrderMappings: InstID is empty", nil)
+	}
+	if t.clOrdToOrd == nil {
+		return nil
 	}
 	var open []types.OrderInfo
 	var err error

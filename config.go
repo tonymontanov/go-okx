@@ -63,6 +63,10 @@ var (
 
 // Config — public SDK configuration. Passed to NewClient.
 type Config struct {
+	// DisableOrderIDMappings skips the local spot and swap order ID indexes.
+	// Both ID lookups then return a miss, and SyncOrderMappings skips the REST request.
+	DisableOrderIDMappings bool
+
 	// APIKey — OKX public key (OK-ACCESS-KEY).
 	APIKey string
 	// SecretKey — OKX secret key used for HMAC signing (OK-ACCESS-SIGN).

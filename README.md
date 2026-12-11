@@ -71,6 +71,10 @@ Variant B: the user receives a "fat" domain client per profile (`swap.Client`) w
 - `MarketData()` — SymbolInfo/OrderBook/HistoricalCandles.
 - `Stream()`     — Watch* (WebSocket; M3).
 
+In v2.12.0, spot and swap clients can set `Config.DisableOrderIDMappings` when they manage their own order IDs.
+With this option both ID lookup methods return a miss, and `SyncOrderMappings` skips the REST request for a valid instrument.
+The default configuration maintains the local indexes.
+
 Low-level services (`internal/rest`, `internal/ws`, `internal/auth`) are hidden from the user
 and shared across all sub-clients.
 

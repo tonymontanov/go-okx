@@ -619,3 +619,53 @@ func TestContract_NetworkTimeout(t *testing.T) {
 		t.Fatalf("expected ErrorKindNetwork, got %v", err)
 	}
 }
+
+func TestCreateOrderWithoutIDMappings(t *testing.T) {
+	var _, original = mockOKX(t, map[string]string{
+		"/api/v5/trade/order": `{"code":"0","data":[{"clOrdId":"abc","ordId":"123","sCode":"0"}]}`,
+	})
+	var cfg okx.Config = original.Config()
+	cfg.DisableOrderIDMappings = true
+	var client, err = okx.NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var trader *TradingClient = swapOf(client).Trading()
+	var info types.OrderInfo
+	info, err = trader.CreateOrder(context.Background(), types.CreateOrderRequest{
+		InstID: "BTC-USDT-SWAP", Side: types.SideTypeBuy, OrderType: types.OrderTypeLimit,
+		Size: mustDec("1"), Price: mustDec("40000"), ClientOrderID: "abc",
+	})
+	if err != nil || info.OrderID != "123" || info.ClientOrderID != "abc" {
+		t.Fatalf("create: %+v, %v", info, err)
+	}
+	if _, ok := trader.OrderIDByClientID("abc"); ok {
+		t.Fatal("retained client ID")
+	}
+	if _, ok := trader.ClientIDByOrderID("123"); ok {
+		t.Fatal("retained order ID")
+	}
+	if err = trader.SyncOrderMappings(context.Background(), "BTC-USDT"); err != nil {
+		t.Fatal(err)
+	}
+	if trader.clOrdToOrd != nil || trader.ordToClOrd != nil || trader.createdAtMs != nil {
+		t.Fatal("allocated disabled maps")
+	}
+}
+
+func BenchmarkOrderIDAck(b *testing.B) {
+	var trader *TradingClient = newTradingClient(nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		trader.rememberMapping("abc", "123", 1)
+	}
+}
+
+func BenchmarkOrderIDAckDisabled(b *testing.B) {
+	var trader TradingClient
+	b.ReportAllocs()
+	for b.Loop() {
+		trader.rememberMapping("abc", "123", 1)
+	}
+}
