@@ -4,6 +4,10 @@ High-performance Go SDK for the **OKX** exchange (REST v5 + WebSocket v5), targe
 
 Module path: `github.com/tonymontanov/go-okx/v2`
 
+## v2.13.0
+
+Spot and swap `TradingClient` gain `CreateBatchOrdersWithResults`, `ModifyBatchOrdersWithResults` and `CancelBatchOrdersWithResults` (`types.BatchResult`). They report invalid requests that were not sent, the input indexes of every HTTP request in body order and the venue's data array as answered, so a caller can match rows by `ordId` / `clOrdId` and see requests without an answer row. The aggregated batch methods are unchanged.
+
 ## v2.11.0
 
 Call `Close()` on each SPOT or SWAP client to stop both WebSocket connections, including an in-flight dial or login. Then close the root client to release idle REST connections.
