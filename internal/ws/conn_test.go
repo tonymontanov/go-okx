@@ -453,7 +453,7 @@ func (l onDialLogger) Info(msg string, fields ...okxlog.Field) {
 	}
 }
 
-// Удерживаем connectAndRun до публикации сокета либо во время приватного login.
+// Hold connectAndRun before socket publication or during private login.
 func TestCloseDuringConnectionSetup(t *testing.T) {
 	for _, stage := range []string{"dial", "login"} {
 		t.Run(stage, func(t *testing.T) {
@@ -484,7 +484,7 @@ func TestCloseDuringConnectionSetup(t *testing.T) {
 			select {
 			case <-entered:
 			case <-time.After(time.Second):
-				t.Fatal("не достигнута фаза " + stage)
+				t.Fatal("phase not reached: " + stage)
 			}
 			if err := conn.Close(); err != nil {
 				t.Fatal(err)
@@ -495,10 +495,10 @@ func TestCloseDuringConnectionSetup(t *testing.T) {
 			select {
 			case err := <-done:
 				if err == nil {
-					t.Fatal("соединение не завершилось ошибкой")
+					t.Fatal("connection did not end with an error")
 				}
 			case <-time.After(time.Second):
-				t.Fatal("Close не прервал " + stage)
+				t.Fatal("Close did not interrupt " + stage)
 			}
 		})
 	}

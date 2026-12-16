@@ -157,7 +157,7 @@ func TestStream_ReconnectPrivate_WithoutConnectionIsNoop(t *testing.T) {
 	}
 }
 
-// Проверяем закрытие обоих сокетов на стороне локальной биржи.
+// Verify that both sockets are closed on the local server side.
 func TestCloseStopsPublicAndPrivate(t *testing.T) {
 	var url string
 	var counters *reconnectMockCounters

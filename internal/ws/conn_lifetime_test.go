@@ -11,10 +11,10 @@ import (
 	"github.com/tonymontanov/go-okx/v2/internal/okxlog"
 )
 
-// Регрессия 2026-10-22: супервизор жил на ctx первого вызвавшего Start.
-// Его отмена (ядро переподписывало поток позиции) молча останавливала
-// соединение для всех остальных подписчиков, а новые Subscribe без ошибки
-// ложились в реестр «до коннекта», который уже не наступал.
+// Regression 2026-10-22: the supervisor used the context of the first Start caller.
+// Its cancellation silently stopped the shared connection while the core
+// resubscribed to the position stream. Later Subscribe calls succeeded but
+// queued topics in a registry whose connection would never start again.
 func TestConn_SurvivesStartCtxCancel(t *testing.T) {
 	var pushes atomic.Int64
 	var url string
@@ -46,7 +46,7 @@ func TestConn_SurvivesStartCtxCancel(t *testing.T) {
 		t.Fatalf("first push not received")
 	}
 
-	// Первый подписчик ушёл — соединение общее и должно остаться.
+	// The first subscriber left; the shared connection must remain active.
 	cancelFirst()
 	time.Sleep(50 * time.Millisecond)
 
@@ -152,7 +152,7 @@ func TestConn_SubscribeAfterClose_ReturnsErrConnClosed(t *testing.T) {
 	if err = c.Reconnect("after close"); err != ErrConnClosed {
 		t.Fatalf("Reconnect after Close: got %v, want ErrConnClosed", err)
 	}
-	// Start после Close не должен поднимать супервизор.
+	// Start after Close must not start the supervisor.
 	c.Start(context.Background())
 	time.Sleep(20 * time.Millisecond)
 	c.mu.RLock()

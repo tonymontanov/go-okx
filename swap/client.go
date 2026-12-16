@@ -96,8 +96,8 @@ func (c *Client) publicConn() *ws.Conn {
 	return c.publicWs
 }
 
-// Close останавливает публичное и приватное соединения. Ленивые конструкторы
-// только создают объекты в памяти; сокет открывается при первом запросе.
+// Close stops the public and private connections. Lazy constructors only
+// create objects in memory; the socket opens on the first request.
 func (c *Client) Close() error {
 	return errors.Join(c.publicConn().Close(), c.privateConn().Close())
 }
