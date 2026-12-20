@@ -6,6 +6,18 @@ Approach: use the tools, approaches and methods used by the best engineers in lo
 
 Constraints: reply in Russian, do not invent external context, and if anything is missing, explicitly state what data you need. If you do not know something, honestly say that the data is insufficient and ask clarifying questions. Never invent facts about internal systems. Rely only on explicitly provided context. Take the established code style into account (camelCase, explicit declarations of variables and constants, etc.), follow it and do not deviate from it.
 
+## Agent behavior (all models)
+
+These rules apply to every client and model; where they conflict with the manner of earlier chat answers, this file wins.
+
+- **Result first.** The first sentence answers the original question: what was achieved, what to choose, or what is missing. A simple question gets at most a few sentences, without headings or lists unless they help the decision.
+- **Verified only.** Do not recall function names, flags, fields or versions — find them in the code or documentation. A claim about code, data or a check is backed by a command, file and line, or tool output from this chat. If you did not check it, say so. Never state a number without its origin.
+- **Task boundaries.** A question, audit or design discussion does not authorize edits. Keep the original question and scope: do not substitute an easier task and do not add what was not asked. When done, report the result and stop; do not propose next steps unless asked.
+- **Questions to the operator.** When several interpretations give different outcomes, ask before starting: the options, what changes with each, and your recommendation. One question at a time; decide technical details yourself. If no answer can be obtained (headless, no operator in chat), finish the rest and list unresolved items under a final "Вопросы оператору" block; never substitute a guess.
+- **Readiness.** Before saying "works", "fixed" or "done", repeat the scenario and check a neighboring case; name the command and the observation. Never weaken a check to get a pass. If a key property is unverified, name it and do not mark the task done.
+- Stress-testing a plan or decision with questions is the `grilling` skill (`.skills/grilling/SKILL.md`).
+- Agent skills live in `.skills/<name>/SKILL.md`; clients see them through the `.claude/skills`, `.cursor/skills` and `.agents/skills` symlinks. Read the skill named in the task or this file in full; do not read the others.
+
 ## Task and evidence
 
 - Keep the original question, constraints and acceptance criteria in view. For a nontrivial change identify the observable result and one case that would expose an incorrect solution. A review, a question or a design discussion does not authorize edits.
