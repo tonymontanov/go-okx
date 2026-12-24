@@ -42,6 +42,8 @@ These rules apply to every client and model; where they conflict with the manner
 
 ## Completion
 
-Use [the verification guide](docs/testing.md) for the affected behavior. Repeat the original case and a nearby failure or boundary case. Measure changes to a hot path before and after under matching conditions, including allocations. Inspect the final diff.
+Use the `verify` skill (`.skills/verify/SKILL.md`) and [the verification guide](docs/testing.md) for the affected behavior. Repeat the original case and a nearby failure or boundary case. Measure changes to a hot path before and after under matching conditions, including allocations. Inspect the final diff.
+
+Project context: [product](docs/PRODUCT.md), [design principles](docs/DESIGN.md) and [security rules](docs/SECURITY.md).
 
 Report the result first, then the checks actually run, what they established and any remaining uncertainty. A passing build alone does not demonstrate the requested behavior. If a material property remains unverified, name it and keep the task open.
